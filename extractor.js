@@ -2,7 +2,16 @@
  * govil-extractor.js
  * -------------------
  * חילוץ תוכן מדפי gov.il לקובץ Word, לצורך העלאה לסוכן התרגום.
- * נטען דינמית ע"י bookmarklet קטן (ראו bookmarklet.txt).
+ * רץ כ-bookmarklet עצמאי: כל הקוד בתוך הסימנייה (ראו bookmarklet.txt, נבנה
+ * מהקובץ הזה ע"י build-bookmarklet.js).
+ *
+ * [13.12.2026] gov.il הוסיפו Content-Security-Policy לכל דפי /pages/
+ * (script-src-elem מתיר רק 'self', *.gov.il וכמה דומיינים של גוגל). לכן
+ * הגרסה הקודמת, שטענה את הקובץ הזה מ-Netlify ואת html-docx-js מ-jsdelivr,
+ * נחסמה בכל דפי /pages/ (נתפס ב-/he/pages/gov38). דפי /service/ עדיין בלי
+ * CSP. התיקון: אין יותר שום טעינה חיצונית. הקוד כולו בתוך הסימנייה (inline
+ * מותר ב-CSP שלהם), ויצירת ה-docx נכתבה כאן מחדש (buildDocxBlob למטה) כך
+ * שהיא מייצרת בדיוק את אותם קבצים ש-html-docx-js 0.3.1 ייצרה.
  *
  * תומך בשני "משפחות" תבניות:
  *   1. Angular (guide + info)  -> div[id^="htmlContent_"], ואופציונלית טאבים ב-nav[aria-label*="Guide chapters"]
@@ -20,8 +29,6 @@
 (function () {
   'use strict';
 
-  const HTML_DOCX_CDN = 'https://cdn.jsdelivr.net/npm/html-docx-js@0.3.1/dist/html-docx.js';
-
   // ---------- עזרים כלליים ----------
 
   function sleep(ms) {
@@ -36,21 +43,125 @@
     return (name || 'govil-content').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'govil-content';
   }
 
-  function loadScriptOnce(src) {
-    return new Promise((resolve, reject) => {
-      if (window.htmlDocx) return resolve();
-      const existing = document.querySelector(`script[src="${src}"]`);
-      if (existing) {
-        existing.addEventListener('load', () => resolve());
-        existing.addEventListener('error', reject);
-        return;
+  // ---------- יצירת docx בלי ספרייה חיצונית ----------
+  // [13.12.2026] מחליף את html-docx-js (שנחסם ע"י ה-CSP של gov.il).
+  // אותם ארבעה קבצי תבנית ואותו afchunk.mht כמו html-docx-js 0.3.1,
+  // ארוזים ב-ZIP בלי דחיסה (STORE), כמו ברירת המחדל של JSZip 2 שהיא השתמשה בה.
+
+  const DOCX_FILES_STATIC = {
+    "[Content_Types].xml":
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n  <Default Extension=\"rels\" ContentType=\n    \"application/vnd.openxmlformats-package.relationships+xml\" />\n  <Override PartName=\"/word/document.xml\" ContentType=\n    \"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\n  <Override PartName=\"/word/afchunk.mht\" ContentType=\"message/rfc822\"/>\n</Types>\n",
+    "_rels/.rels":
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n  <Relationship\n      Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\"\n      Target=\"/word/document.xml\" Id=\"R09c83fafc067488e\" />\n</Relationships>\n",
+    "word/document.xml":
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document\n  xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"\n  xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"\n  xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"\n  xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"\n  xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"\n  xmlns:ns6=\"http://schemas.openxmlformats.org/schemaLibrary/2006/main\"\n  xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"\n  xmlns:ns8=\"http://schemas.openxmlformats.org/drawingml/2006/chartDrawing\"\n  xmlns:dgm=\"http://schemas.openxmlformats.org/drawingml/2006/diagram\"\n  xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"\n  xmlns:ns11=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\"\n  xmlns:dsp=\"http://schemas.microsoft.com/office/drawing/2008/diagram\"\n  xmlns:ns13=\"urn:schemas-microsoft-com:office:excel\"\n  xmlns:o=\"urn:schemas-microsoft-com:office:office\"\n  xmlns:v=\"urn:schemas-microsoft-com:vml\"\n  xmlns:w10=\"urn:schemas-microsoft-com:office:word\"\n  xmlns:ns17=\"urn:schemas-microsoft-com:office:powerpoint\"\n  xmlns:odx=\"http://opendope.org/xpaths\"\n  xmlns:odc=\"http://opendope.org/conditions\"\n  xmlns:odq=\"http://opendope.org/questions\"\n  xmlns:odi=\"http://opendope.org/components\"\n  xmlns:odgm=\"http://opendope.org/SmartArt/DataHierarchy\"\n  xmlns:ns24=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\"\n  xmlns:ns25=\"http://schemas.openxmlformats.org/drawingml/2006/compatibility\"\n  xmlns:ns26=\"http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas\">\n  <w:body>\n    <w:altChunk r:id=\"htmlChunk\" />\n    <w:sectPr>\n      <w:pgSz w:w=\"12240\" w:h=\"15840\" w:orient=\"portrait\" />\n      <w:pgMar w:top=\"1440\"\n               w:right=\"1440\"\n               w:bottom=\"1440\"\n               w:left=\"1440\"\n               w:header=\"720\"\n               w:footer=\"720\"\n               w:gutter=\"0\"/>\n    </w:sectPr>\n  </w:body>\n</w:document>\n",
+    "word/_rels/document.xml.rels":
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n  <Relationship Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk\"\n    Target=\"/word/afchunk.mht\" Id=\"htmlChunk\" />\n</Relationships>\n",
+  };
+
+  // זהה ל-getMHTdocument של html-docx-js (בלי חלקי תמונות: cleanHtml כבר מסירה את כל ה-img)
+  function buildMht(html) {
+    return (
+      'MIME-Version: 1.0\n' +
+      'Content-Type: multipart/related;\n' +
+      '    type="text/html";\n' +
+      '    boundary="----=mhtDocumentPart"\n' +
+      '\n\n' +
+      '------=mhtDocumentPart\n' +
+      'Content-Type: text/html;\n' +
+      '    charset="utf-8"\n' +
+      'Content-Transfer-Encoding: quoted-printable\n' +
+      'Content-Location: file:///C:/fake/document.html\n' +
+      '\n' +
+      html.replace(/=/g, '=3D') +
+      '\n\n\n\n' +
+      '------=mhtDocumentPart--\n'
+    );
+  }
+
+  let crcTable = null;
+  function crc32(bytes) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[n] = c >>> 0;
       }
-      const s = document.createElement('script');
-      s.src = src;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error('נכשלה טעינת ספריית html-docx-js מה-CDN'));
-      document.head.appendChild(s);
+    }
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  // ZIP מינימלי: STORE בלבד, שמות ASCII, בלי ZIP64 (קבצים קטנים בהרבה מ-4GB)
+  function buildZip(files) {
+    const enc = new TextEncoder();
+    const d = new Date();
+    const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+
+    for (const [name, content] of files) {
+      const nameBytes = enc.encode(name);
+      const data = enc.encode(content);
+      const crc = crc32(data);
+
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 10, true); // version needed
+      local.setUint16(6, 0, true); // flags
+      local.setUint16(8, 0, true); // STORE
+      local.setUint16(10, dosTime, true);
+      local.setUint16(12, dosDate, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true);
+      local.setUint32(22, data.length, true);
+      local.setUint16(26, nameBytes.length, true);
+      local.setUint16(28, 0, true);
+      chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+
+      const cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true);
+      cen.setUint16(4, 20, true); // version made by
+      cen.setUint16(6, 10, true);
+      cen.setUint16(8, 0, true);
+      cen.setUint16(10, 0, true);
+      cen.setUint16(12, dosTime, true);
+      cen.setUint16(14, dosDate, true);
+      cen.setUint32(16, crc, true);
+      cen.setUint32(20, data.length, true);
+      cen.setUint32(24, data.length, true);
+      cen.setUint16(28, nameBytes.length, true);
+      cen.setUint32(42, offset, true);
+      central.push(new Uint8Array(cen.buffer), nameBytes);
+
+      offset += 30 + nameBytes.length + data.length;
+    }
+
+    const centralSize = central.reduce((n, a) => n + a.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true);
+    end.setUint32(16, offset, true);
+
+    return new Blob([...chunks, ...central, new Uint8Array(end.buffer)], {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     });
+  }
+
+  function buildDocxBlob(html) {
+    return buildZip([
+      ['[Content_Types].xml', DOCX_FILES_STATIC['[Content_Types].xml']],
+      ['_rels/.rels', DOCX_FILES_STATIC['_rels/.rels']],
+      ['word/document.xml', DOCX_FILES_STATIC['word/document.xml']],
+      ['word/afchunk.mht', buildMht(html)],
+      ['word/_rels/document.xml.rels', DOCX_FILES_STATIC['word/_rels/document.xml.rels']],
+    ]);
   }
 
   // ---------- Toast UI פשוט (מצב התקדמות) ----------
@@ -324,7 +435,7 @@ ${bodyParts.join('\n')}
 </body>
 </html>`;
 
-    const blob = window.htmlDocx.asBlob(fullHtml);
+    const blob = buildDocxBlob(fullHtml);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -339,8 +450,7 @@ ${bodyParts.join('\n')}
 
   async function main() {
     try {
-      toast('טוען כלי חילוץ...');
-      await loadScriptOnce(HTML_DOCX_CDN);
+      toast('מחלץ תוכן...');
 
       const pageType = detectPageType();
       let sections = [];
