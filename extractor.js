@@ -310,6 +310,23 @@
     });
   }
 
+  // [14.12.2026] בדף בעל תפקיד (למשל /he/pages/kobi-haber-ceo) יש כמה בלוקי
+  // htmlContent_N אחים באותו קונטיינר: הראשון מכיל רק את התמונה
+  // (htmlContent_0), והטקסט נמצא בבלוק הבא (htmlContent_2). querySelector לקח
+  // רק את הראשון, ו-cleanHtml מסירה את התמונה, ולכן בקובץ נשארה רק הכותרת.
+  // עכשיו אוספים את כל בלוקי htmlContent_ האחים, לפי סדר הופעתם בדף.
+  function getContentBlocks(contentEl) {
+    if (!contentEl) return [];
+    if (!contentEl.parentElement) return [contentEl];
+    return Array.from(contentEl.parentElement.children).filter((el) => /^htmlContent_/.test(el.id));
+  }
+
+  async function collectContentHtml(contentEl) {
+    const blocks = getContentBlocks(contentEl);
+    for (const block of blocks) await expandAllCollapsedSections(block);
+    return blocks.map((block) => block.innerHTML).join('\n');
+  }
+
   // ---------- חילוץ: תבנית Angular (guide + info) ----------
 
   async function waitForContentSwap(prevHtml, timeoutMs = 4000, intervalMs = 100) {
@@ -336,13 +353,13 @@
         document.getElementById('content_title') ||
         document.getElementById('contentPageHeadTitle') ||
         document.querySelector('h1');
-      await expandAllCollapsedSections(contentEl);
+      const contentHtml = await collectContentHtml(contentEl); // [14.12.2026]
       const faqEl = findAdjacentFaqBlock(contentEl); // [17.8.2026]
       await expandAllCollapsedSections(faqEl);
       unwrapFaqQuestionButtons(faqEl);
       sections.push({
         title: titleEl ? titleEl.textContent.trim() : document.title,
-        html: (contentEl ? contentEl.innerHTML : '') + (faqEl ? faqEl.innerHTML : ''),
+        html: contentHtml + (faqEl ? faqEl.innerHTML : ''),
       });
       return sections;
     }
@@ -359,7 +376,7 @@
       btn.click();
       const contentEl = await waitForContentSwap(prevHtml);
       await sleep(150); // מרווח ביטחון קטן לרינדור מלא
-      await expandAllCollapsedSections(contentEl);
+      const contentHtml = await collectContentHtml(contentEl); // [14.12.2026]
       const faqEl = findAdjacentFaqBlock(contentEl); // [17.8.2026] — כאן נתפס הבאג בפועל
       await expandAllCollapsedSections(faqEl);
       unwrapFaqQuestionButtons(faqEl);
@@ -367,7 +384,7 @@
       const titleEl = document.getElementById('content_title');
       sections.push({
         title: (titleEl ? titleEl.textContent.trim() : '') || label,
-        html: (contentEl ? contentEl.innerHTML : '') + (faqEl ? faqEl.innerHTML : ''),
+        html: contentHtml + (faqEl ? faqEl.innerHTML : ''),
       });
     }
     return sections;
