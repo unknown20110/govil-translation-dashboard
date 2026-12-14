@@ -16,6 +16,7 @@
  * תומך בשני "משפחות" תבניות:
  *   1. Angular (guide + info)  -> div[id^="htmlContent_"], ואופציונלית טאבים ב-nav[aria-label*="Guide chapters"]
  *   2. Service (תבנית ישנה)    -> div.ServiceContainer
+ *   3. Unit (תבנית ישנה, /Departments/units/) -> div#UnitLogoTitle  [14.12.2026]
  *
  * מבוסס על ניתוח DOM בפועל של שלוש דוגמאות (08/2026):
  *   - /he/service/car_licence_renewal              (Service)
@@ -194,6 +195,10 @@
     // (findAdjacentFaqBlock/unwrapFaqQuestionButtons), רק בלי guide/info עוטף.
     // הבדיקה הזו אחרונה בכוונה: אם htmlContent_ כבר נמצא למעלה (עמוד guide
     // עם FAQ צמוד, כמו subsidy-faq), חוזרים 'angular' ולא מגיעים לכאן בכלל.
+    // [14.12.2026] דף יחידה, למשל /he/Departments/units/freedom_of__information_law.
+    // תבנית צד-שרת ישנה בלי htmlContent_/ServiceContainer. שאר סוגי /Departments/
+    // שנבדקו (about, faq, General) מפנים היום ל-/pages/, ורק units נשאר בתבנית הזו.
+    if (document.querySelector('#UnitLogoTitle')) return 'unit';
     if (document.querySelector('[id^="faqs_"]')) return 'faqOnly';
     return 'unknown';
   }
@@ -434,6 +439,24 @@
     ];
   }
 
+  // ---------- חילוץ: תבנית Unit (ישנה, /Departments/units/) ----------
+  // [14.12.2026] כל התוכן יושב בשורה אחת (div.row.row-gov) עם שתי עמודות:
+  // הראשית (אודות [name=ContentDescription], UnitContent_N, בעלי תפקידים,
+  // קבצים וקישורים) והצדדית (צרו קשר). לוקחים את השורה כולה, בדיוק כמו
+  // שבתבנית Service לוקחים את כל ServiceContainer.
+  async function extractUnit() {
+    const titleEl = document.querySelector('#UnitLogoTitle h1') || document.querySelector('h1');
+    const descEl = document.querySelector('[name="ContentDescription"]');
+    const contentEl = descEl ? descEl.closest('div.row.row-gov') : null;
+    await expandAllCollapsedSections(contentEl);
+    return [
+      {
+        title: titleEl ? titleEl.textContent.trim() : document.title,
+        html: contentEl ? contentEl.innerHTML : '',
+      },
+    ];
+  }
+
   // ---------- בניית ה-Word והורדה ----------
 
   function buildAndDownloadDocx(pageTitle, sections) {
@@ -476,10 +499,12 @@ ${bodyParts.join('\n')}
         sections = await extractService();
       } else if (pageType === 'angular') {
         sections = await extractAngular();
+      } else if (pageType === 'unit') {
+        sections = await extractUnit();
       } else if (pageType === 'faqOnly') {
         sections = await extractFaqOnlyPage();
       } else {
-        alert('לא זוהה מבנה עמוד מוכר (לא Service, לא Angular guide/info, ולא דף שאלות-ותשובות טהור). אולי זה סוג עמוד חדש שצריך למפות.');
+        alert('לא זוהה מבנה עמוד מוכר (לא Service, לא Angular guide/info, לא דף יחידה, ולא דף שאלות-ותשובות טהור). אולי זה סוג עמוד חדש שצריך למפות.');
         return;
       }
 
